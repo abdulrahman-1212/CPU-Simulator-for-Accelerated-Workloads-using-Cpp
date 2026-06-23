@@ -190,17 +190,18 @@ private:
         CacheSet& set = sets[set_idx];
         uintptr_t line_addr = (tag << (block_offset_bits + index_bits)) | (set_idx << block_offset_bits);
 
-        // Find invalid way, or LRU way
+        // BUG FIX #4: The original LRU victim search was broken in two ways:
+        //   1. The first loop had a dead branch that never assigned `victim` for valid ways.
+        //   2. The fallback condition `!victim || victim->valid` entered the LRU search even
+        //      when `victim` already pointed at a valid invalid-way (found by the first loop),
+        //      overwriting it with a potentially wrong LRU result.
+        // Fixed: one clean pass — prefer any invalid way, else pick the true LRU (highest counter).
         CacheLine* victim = nullptr;
         for (auto& way : set.ways) {
-            if (!way.valid) { victim = &way; break; }
-            if (!victim || way.lru_counter < victim->lru_counter) {
-                // In LRU, lowest counter means Most Recently Used. We want LEAST recently used (highest counter).
-            }
+            if (!way.valid) { victim = &way; break; } // prefer free slot
         }
-        
-        // Correct LRU victim search (find highest counter = least recently used)
-        if (!victim || victim->valid) {
+        if (!victim) {
+            // All ways valid: evict the least-recently-used (highest lru_counter = oldest access)
             victim = &set.ways[0];
             for (auto& way : set.ways) {
                 if (way.lru_counter > victim->lru_counter) victim = &way;

@@ -36,35 +36,35 @@ int main() {
     // =====================================================================
     // 3. Define an Accelerated Workload with ILP
     // =====================================================================
-    std::vector<Instruction> workload = {
-        // Load scalar 'a'
-        {OpCode::LOAD, 0, 0, 0, 1000, 1}, 
-        
-        // --- Independent Vector Loads ---
-        // The OoO engine will place these in the Reservation Station.
-        // Because they are independent, they can be issued back-to-back to the memory unit.
-        {OpCode::VLOAD, 1, 0, 0, 2000, 32}, // Load X1 (Addresses 2000 -> 2124)
-        {OpCode::VLOAD, 2, 0, 0, 3000, 32}, // Load Y1 (Addresses 3000 -> 3124)
-        {OpCode::VLOAD, 5, 0, 0, 4000, 32}, // Load X2 (Addresses 4000 -> 4124)
-        {OpCode::VLOAD, 6, 0, 0, 5000, 32}, // Load Y2 (Addresses 5000 -> 5124)
-        
-        // --- Independent Vector Operations ---
-        // These depend on the loads above, but notice we have two independent chains:
-        // Chain 1: X1 -> VMUL -> VADD
-        // Chain 2: X2 -> VMUL -> VADD
-        // The OoO engine can execute Chain 1 and Chain 2 in parallel!
-        {OpCode::VMUL, 3, 1, 1, 0, 32},     // V3 = X1 * X1
-        {OpCode::VMUL, 7, 5, 5, 0, 32},     // V7 = X2 * X2
-        
-        {OpCode::VADD, 4, 3, 2, 0, 32},     // V4 = V3 + Y1
-        {OpCode::VADD, 8, 7, 6, 0, 32},     // V8 = V7 + Y2
-        
-        // Halt execution
-        {OpCode::HALT, 0, 0, 0, 0, 0}
-    };
+        // =====================================================================
+    // 3. STRESS TEST: Flooding the Reservation Stations (ILP)
+    // =====================================================================
+    std::vector<Instruction> stress_workload;
+    
+    // Phase 1: Issue 20 independent VLOADs to flood the memory pipeline
+    // We use registers 0-19. Each loads 32 elements from a unique address.
+    for (int i = 0; i < 20; ++i) {
+        stress_workload.push_back({OpCode::VLOAD, i, 0, 0, 10000 + (i * 1000), 32});
+    }
+    
+    // Phase 2: Issue 20 independent VADDs (Depends on Phase 1)
+    // Once VLOAD 'i' finishes, this VADD can immediately execute!
+    for (int i = 0; i < 20; ++i) {
+        stress_workload.push_back({OpCode::VADD, i + 20, i, i, 0, 32});
+    }
+    
+    // Phase 3: Issue 20 independent VMULs (Also depends on Phase 1)
+    // The OoO engine will see that BOTH the VADD and VMUL are ready 
+    // at the exact same time, and will dispatch them back-to-back!
+    for (int i = 0; i < 20; ++i) {
+        stress_workload.push_back({OpCode::VMUL, i + 40, i, i, 0, 32});
+    }
 
-    cpu.loadProgram(workload);
+    // Halt execution
+    stress_workload.push_back({OpCode::HALT, 0, 0, 0, 0, 0});
+
+    cpu.loadProgram(stress_workload);
     cpu.run();
-
+    
     return 0;
 }
